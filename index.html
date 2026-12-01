@@ -368,7 +368,7 @@ html.nohap [data-haptic-trigger]{pointer-events:none}
 'use strict';
 var PRESETS=[
   {id:'r1',name:'Core Set 1',sub:'Foundation & Anti-Extension Focus',ex:['3 sec Bridges|6 reps or 30 sec','High Plank|30 sec','Elbows to Knees (Sitting up)|6-10 reps','Hollow Body Hold|20-30 sec','Russian Twist|12-16 total reps','Leg Lift|6-8 slow reps']},
-  {id:'r2',name:'Core Set 2',sub:'Obliques & Lower-Ab Endurance',ex:['Bear Plank Hold|30 sec','Elbows to Knees (Lying back)|6-10 reps','Side Plank|15 sec per side','Flutter Kicks|20-30 reps','In Out Up Down|6-10 reps','Push Ups|6-10 reps']},
+  {id:'r2',name:'Core Set 2',sub:'Obliques & Lower-Ab Endurance',ex:['Bear Plank Hold|30 sec','Elbows to Knees (Lying back)|6-10 reps','Side Plank|30 sec per side','Flutter Kicks|20-30 reps','In Out Up Down|6-10 reps','Push Ups|6-10 reps']},
   {id:'r3',name:'Core Set 3',sub:'Stability & Slow-Tempo Control',ex:['Single Leg Bridge|6 reps per leg','Dead Bug|8-10 alternating reps','Elbows to Knees (Sitting up)|6-10 reps','Russian Twist|12-16 total reps','Leg Raises|5 reps, 3 sec up, 3 sec down','Low Plank with March|12 alternating steps']},
   {id:'r4',name:'Core Set 4',sub:'Anti-Rotation & Balance Finisher',ex:['Supine Heel Tap|12 alternating reps','Bird-Dog (Quadruped Reach)|10 alternating reps','Elbows to Knees (Lying back)|6-10 reps','Side Plank with Reach|5 reps per side','Scissors|20-30 reps','Push Ups|6-10 reps']},
   {id:'u1',name:'Upper Body Set 1',sub:'Push & Upper-Chest Focus',ex:['Pike Push-Ups|6 reps','Decline Push-Ups|6 reps','Standard Push-Ups|6 reps','Diamond Push-Ups|6 reps','Wide-Grip Push-Ups|6 reps','Plank-to-Push-Up|6 total transitions']},
@@ -588,7 +588,11 @@ function scaleCue(cue,work){
 function split(n){
   var parts=String(n).split('|'),nm=parts[0].trim(),cue=scaleCue((parts[1]||'').trim(),ACTIVE_WORK);
   var m=/^(.*?)\s*\((.*)\)\s*$/.exec(nm),main=m?m[1]:nm,variant=m?m[2]:'';
-  return {main:main,note:[variant,cue].filter(Boolean).join(' · ')};
+  var cycleSide=/\bper cycle\b/i.test(cue),timedSide=/^\d+(?:-\d+)?\s+sec\s+(?:per|each)\s+(leg|side|arm)$/i.exec(cue);
+  var side=cycleSide||!!timedSide||/\b(?:per|each)\s+(?:leg|side|arm)\b/i.test(variant);
+  if(cycleSide) cue=ACTIVE_WORK+' sec per side';
+  else if(timedSide) cue=ACTIVE_WORK+' sec per '+timedSide[1].toLowerCase();
+  return {main:main,note:[variant,cue].filter(Boolean).join(' · '),side:side};
 }
 function fmt(s){s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
 function mins(s){return Math.max(1,Math.round(s/60))+' min'}
@@ -1015,15 +1019,16 @@ function cuePhrase(n,withLast){
 }
 function voiceCue(g,elapsed){
   if(!S.voice||paused) return;
-  var n=tl[idx+1]; if(!n) return;
-  if(clipsMode&&(n.type!=='work'||CLIPS[n.main])) return;
+  var n=tl[idx+1];
+  if(clipsMode&&n&&(n.type!=='work'||CLIPS[n.main])) return;
   var left=g.dur*1000-elapsed,L=VM.L;
   function dpOf(p){return VM.base+VM.cpm*p.length}
   if(g.vfit===undefined){
-    var full=cuePhrase(n,true),short=cuePhrase(n,false),room=g.dur*1000-(3000+100+L+250);
-    g.vph=dpOf(full)<=room?full:(dpOf(short)<=room?short:''); g.vfit=!!g.vph; g.vdig=g.dur*1000>=3000+L+250;
+    if(n){var full=cuePhrase(n,true),short=cuePhrase(n,false),room=g.dur*1000-(3000+100+L+250);g.vph=dpOf(full)<=room?full:(dpOf(short)<=room?short:'')}
+    else g.vph='';
+    g.vfit=!!g.vph; g.vdig=g.dur*1000>=3000+L+250;
   }
-  if(g.vfit&&!g.vp&&left<=3000+dpOf(g.vph)+100+L){g.vp=1; n.announced=true; if(isLast(n)&&g.vph.indexOf('Last round')<0) n.lrSkip=true; say(g.vph,1.05)}
+  if(n&&g.vfit&&!g.vp&&left<=3000+dpOf(g.vph)+100+L){g.vp=1; n.announced=true; if(isLast(n)&&g.vph.indexOf('Last round')<0) n.lrSkip=true; say(g.vph,1.05)}
   if(clipsMode||!g.vdig) return;
   if(!g.vd) g.vd={};
   for(var d=3;d>=1;d--){
@@ -1036,7 +1041,7 @@ function voiceCue(g,elapsed){
 var VB={},vsrc=[],vqEnd=0,clipsMode=false,startTok=0;
 function decodeClips(){
   var jobs=[];
-  var need=['go','in','3','2','1','rest','cycle rest','cycle complete','get ready','halfway there','last round','switch sides','workout complete'];
+  var need=['go','in','3','2','1','rest','cycle rest','cycle complete','get ready','halfway there','last round','right side','left side','workout complete'];
   cur.ex.forEach(function(x){need.push(split(x).main)});
   need.forEach(function(k){
     if(!CLIPS[k]||VB[k]!==undefined) return; VB[k]=null;
@@ -1072,9 +1077,8 @@ function vsay(key,text){
 function planVoice(g){
   if(!S.voice||!clipsMode||paused) return;
   var now=performance.now(),B=segStart+g.dur*1000,n=tl[idx+1];
-  if(g.side&&!g.sw){var mid=segStart+g.dur*500; if(mid>now) vplay('switch sides',mid)}
+  [3,2,1].forEach(function(d){var t=B-d*1000; if(t>=now-30&&t>=vqEnd-40){var duration=vplay(String(d),t);if(duration)vqEnd=Math.max(vqEnd,t+duration*1000)}});
   if(!n) return;
-  [3,2,1].forEach(function(d){var t=B-d*1000; if(t>=now-30&&t>=vqEnd-40) vplay(String(d),t)});
   var nk=n.type==='work'?n.main:n.type==='rest'?'rest':'cycle rest';
   if(!VB[nk]||!VB['in']) return;
   var dN=VB[nk].duration,dI=VB['in'].duration,gap=.04,withLast=isLast(n)&&VB['last round'],dL=withLast?VB['last round'].duration+.08:0;
@@ -1129,10 +1133,11 @@ function setTime(rem){
 }
 function swapAnim(){['w-ex','w-cue','w-note'].forEach(function(id){var e=$(id); e.classList.remove('swap'); void e.offsetWidth; e.classList.add('swap')})}
 function enter(){
-  var g=tl[idx],R=cfg.rounds,C=cfg.cycles; g.vp=0; g.vd=null; g.vfit=undefined; g.vdig=undefined; g.sw=0;
-  g.side=g.type==='work'&&g.dur>=8&&/\b(?:per|each)\s+(?:leg|side|arm)\b/i.test(g.note||'');
+  var g=tl[idx],R=cfg.rounds,C=cfg.cycles; g.vp=0; g.vd=null; g.vfit=undefined; g.vdig=undefined;
+  g.side=g.type==='work'&&g.dur>=8&&split(g.full).side;
+  g.sideName=g.side?(g.cycle%2?'Right side':'Left side'):'';
   W.dataset.phase=g.type==='cycleRest'?'cycle':g.type; $('w-cue').textContent='';
-  if(g.type==='work'){$('w-ex').textContent=g.main;$('w-cue').textContent=g.note;$('w-note').textContent=desc(g.full);setWhere('Round '+g.round+' of '+R+' · Cycle '+g.cycle+' of '+C)}
+  if(g.type==='work'){$('w-ex').textContent=g.main;$('w-cue').textContent=(g.sideName?g.sideName+' · ':'')+(g.side?g.note.replace(/\s+(?:per|each)\s+(?:leg|side|arm)$/i,''):g.note);$('w-note').textContent=desc(g.full);setWhere('Round '+g.round+' of '+R+' · Cycle '+g.cycle+' of '+C)}
   else if(g.type==='rest'){$('w-ex').textContent='Rest';$('w-note').textContent='';setWhere('Round '+g.round+' of '+R+' · Cycle '+g.cycle+' of '+C)}
   else if(g.type==='cycleRest'){$('w-ex').textContent='Cycle rest';$('w-note').textContent='Cycle '+g.cycle+' of '+C+' complete';setWhere('Cycle '+g.cycle+' of '+C+' complete')}
   else{$('w-ex').textContent='Get ready';$('w-note').textContent='First up: '+split(cur.ex[0]).main;setWhere('Starting soon')}
@@ -1148,7 +1153,7 @@ function enter(){
   $('n-name').textContent=name; $('n-meta').textContent=meta; $('n-dot').style.background=col; $('n-pill').style.setProperty('--pc',col);
   var pl=$('n-pill'); pl.style.animation='none'; void pl.offsetWidth; pl.style.animation='';
   lastSec=-1; swapAnim();
-  if(g.type==='work'){tone(1046,.45,.3);vib(200);if(!g.announced){if(g.round===R&&g.cycle===C&&R*C>1) vsay('last round','Last round'); vsay(g.main,g.main)} else if(g.lrSkip) vsay('last round','Last round'); if(!g.goDone) vsay('go','Go')}
+  if(g.type==='work'){tone(1046,.45,.3);vib(200);if(g.side) vsay(g.sideName.toLowerCase(),g.sideName);if(!g.announced){if(g.round===R&&g.cycle===C&&R*C>1) vsay('last round','Last round'); vsay(g.main,g.main)} else if(g.lrSkip) vsay('last round','Last round'); if(!g.goDone) vsay('go','Go')}
   else if(g.type==='rest'){tone(523,.3,.25);vib([80,60,80]);if(!g.announced) vsay('rest','Rest')}
   else if(g.type==='cycleRest'){tone(392,.5,.25);if(!g.announced){vsay('cycle complete','Cycle complete'); vsay('rest','Rest')}}
   else{vsay('get ready','Get ready')}
@@ -1164,7 +1169,6 @@ function render(elapsed){
     if(rem>=1&&rem<=3&&rem<g.dur){if(!(S.voice&&clipsMode)) tone(rem===1?880:740,.12,.25);vib(30); var rg=$('ring'); rg.classList.remove('beat'); void rg.offsetWidth; rg.classList.add('beat')}
   }
   voiceCue(g,elapsed);
-  if(g.side&&!g.sw&&!paused&&elapsed>=durMs/2){g.sw=1; tone(660,.25,.3); vib([120,60,120]); if(!clipsMode) say('Switch sides'); $('w-cue').textContent='Switch sides · '+g.note}
 }
 function tick(){
   if(!running||paused) return;
@@ -1221,10 +1225,10 @@ function start(){
     Promise.race([decodeClips(),new Promise(function(r){setTimeout(r,1200)})]).then(begin,begin);
   } else begin();
 }
-function halt(){startTok++;msStop();running=false;cancelAnimationFrame(raf);clearInterval(iv);lockOff();hush()}
+function halt(keepAudio){startTok++;msStop();running=false;cancelAnimationFrame(raf);clearInterval(iv);lockOff();if(!keepAudio) hush()}
 function finish(){
-  halt();
-  tone(784,.25,.3,0);tone(988,.25,.3,.25);tone(1318,.6,.3,.5);vib([200,100,200]);setTimeout(function(){vsay('workout complete','Workout complete')},500);
+  halt(true);
+  tone(784,.25,.3,0);tone(988,.25,.3,.25);tone(1318,.6,.3,.5);vib([200,100,200]);vsay('workout complete','Workout complete');
   var work=tl.filter(function(x){return x.type==='work'}).reduce(function(a,x){return a+x.dur},0);
   S.history.unshift({rid:cur.id,name:cur.name,ts:Date.now(),dur:totalSec,cycles:cfg.cycles}); S.history=S.history.slice(0,30); save();
   $('done-name').textContent=cur.name;
